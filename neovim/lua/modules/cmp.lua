@@ -25,9 +25,11 @@ local lsp_sources = {
     ['cmake'] = {opt = true, need_require = false, setup_args = {}}
 }
 
+local has_idf_py = vim.fn.executable('idf.py') == 1
+
 -- If idf.py is found (ESP-IDF environment), use esp32.nvim's config for clangd;
 -- otherwise keep the default value
-if vim.fn.executable('idf.py') == 1 then
+if has_idf_py then
     lsp_sources['clangd'].setup_args = require('esp32').lsp_config()
 end
 
@@ -122,5 +124,9 @@ return {
         version = '^6', -- Recommended
         lazy = false, -- This plugin is already lazy
         config = setup_rust
-    }, {'Aietes/esp32.nvim', event = 'VeryLazy'}
+    }, {
+        'Aietes/esp32.nvim',
+        event = 'VeryLazy',
+        cond = has_idf_py
+    }
 }
