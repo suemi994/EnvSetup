@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# Find the package-managed launcher even after Node or dsh-tui is upgraded.
+while IFS= read -r -u 3 launcher; do
+    [[ $launcher -ef $0 ]] && continue
+
+    shim_path=$(readlink -f -- "$0")
+    preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
+    if [[ -r $preload_path ]]; then
+        export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""
+    fi
+    DSH_TUI_FORCE_EXTENDED_KEYS="${DSH_TUI_FORCE_EXTENDED_KEYS:-1}" exec "$launcher" "$@" 3<&-
+done 3< <(type -aP dsh-tui)
+
+printf '%s\n' 'dsh-tui: package-managed launcher not found on PATH' >&2
+exit 127
