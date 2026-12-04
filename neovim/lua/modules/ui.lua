@@ -369,6 +369,52 @@ return {
             end
             vim.cmd('autocmd! TermOpen term://* lua set_terminal_keymaps()')
         end
+    }, { -- terminal agent sessions
+        'suemi994/multi-agents.nvim',
+        main = 'multi-agents',
+        cmd = {
+            'OpenAgent', 'OpenFloat', 'OpenVertical', 'OpenHorizontal',
+            'ListAgent', 'SelectAgent', 'ToggleAgent', 'ReshapeAgent', 'CloseAgent',
+            'ExplainCode'
+        },
+        keys = {
+            {
+                '<C-a>',
+                '<cmd>ToggleAgent<cr>',
+                silent = true,
+                noremap = true,
+                desc = 'Toggle the selected agent terminal',
+                mode = {'n', 't'}
+            },
+            {
+                '<leader>ae',
+                '<cmd>ExplainCode<cr>',
+                silent = true,
+                desc = 'Explain selected code',
+                mode = 'x'
+            }
+        },
+        opts = {
+            command = 'pi',
+            keymaps = {toggle = {normal = false, terminal = false}},
+            env = {
+                --  ALL_PROXY = 'http://192.168.100.1:7890',
+                -- NO_PROXY = 'localhost,127.0.0.1,192.168.100.0/24'
+            },
+            git = {use_git_root = false},
+            window = {
+                mode = 'float',
+                vertical = {side = 'right', split_ratio = 0.5},
+                float = {
+                    width = '95%',
+                    height = '95%',
+                    row = 'center',
+                    col = 'center',
+                    relative = 'editor',
+                    border = 'rounded'
+                }
+            }
+        }
     }, { -- show diagnostics info in window
         'folke/trouble.nvim',
         cmd = 'Trouble',
