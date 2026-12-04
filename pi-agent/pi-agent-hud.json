@@ -1,5 +1,0 @@
-{
-    "editor": "bubble",
-    "tokenMode": "always",
-    "disabled": ["skills", "extTools", "extCmds", "toolStats"]
-}
