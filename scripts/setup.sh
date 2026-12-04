@@ -435,7 +435,7 @@ setup_fish() {
 
     cat > "$SH_CONF" << 'EOF'
 if status is-interactive
-    if test -z "$TMUX"
+    if test -z "$TMUX"; and test "$HERDR_ENV" != "1"; and test -z "$HC_TERMINAL_ID"
         tmux attach-session -t main; or tmux new-session -s main
     end
     string match -q "$HOME" "$PWD"; or string match -q "$HOME/*" "$PWD"; or cd "$HOME"
@@ -533,7 +533,7 @@ setup_nvim() {
         tar xvzf nvim-linux-x86_64.tar.gz -C ${ROOT_DIR}/local && rm nvim-linux-x86_64.tar.gz
     fi
 
-    ln -s ${ROOT_DIR}/local/nvim-linux-x86_64/bin/nvim ${ROOT_DIR}/bin/nvim
+    ln -s ${ROOT_DIR}/local/nvim-linux-x86_64/bin/nvim ${ROOT_DIR}/local/bin/nvim
     rm -rf ${HOME}/.config/nvim && ln -s ${CUR_DIR}/neovim ${HOME}/.config/nvim
     echo "Setup Neovim: please enter nvim && execute :LazyInstall"
 }
