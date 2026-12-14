@@ -1,16 +1,33 @@
 #!/bin/bash
 
-# Find the package-managed launcher even after Node or dsh-tui is upgraded.
-while IFS= read -r -u 3 launcher; do
-    [[ $launcher -ef $0 ]] && continue
+shim_path=$(readlink -f -- "$0") || exit 1
+root=${DSH_TUI_STANDALONE_DIR:-$HOME/.local/share/dsh-tui-standalone}
+if [[ ${1:-} == update ]]; then
+    shift
+    exec /bin/bash "${shim_path%/*}/dsh-tui-update" "$@"
+fi
 
-    shim_path=$(readlink -f -- "$0")
-    preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
-    if [[ -r $preload_path ]]; then
-        export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""
+launcher=$root/profiles/dsh-tui/node_modules/.bin/dsh-tui
+if [[ -x $launcher ]]; then
+    export DSH_HOME="$root"
+    export DSH_TUI_BACKEND="${DSH_TUI_BACKEND:-codex}"
+    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"${shim_path%/*}/dsh-tui-pi.mjs\""
+else
+    # Keep existing global installations usable until the first standalone update.
+    launcher=
+    while IFS= read -r candidate; do
+        [[ $candidate -ef $0 ]] && continue
+        launcher=$candidate
+        break
+    done < <(type -aP dsh-tui)
+    if [[ -z $launcher ]]; then
+        echo 'Run dsh-tui update to install the standalone Codex profile.' >&2
+        exit 127
     fi
-    DSH_TUI_FORCE_EXTENDED_KEYS="${DSH_TUI_FORCE_EXTENDED_KEYS:-1}" exec "$launcher" "$@" 3<&-
-done 3< <(type -aP dsh-tui)
+fi
 
-printf '%s\n' 'dsh-tui: package-managed launcher not found on PATH' >&2
-exit 127
+preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
+if [[ -r $preload_path ]]; then
+    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""
+fi
+DSH_TUI_FORCE_EXTENDED_KEYS="${DSH_TUI_FORCE_EXTENDED_KEYS:-1}" exec "$launcher" "$@"

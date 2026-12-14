@@ -1,0 +1,170 @@
+diff --git a/backend.js b/backend.js
+index 454bbdb..3d3d546 100644
+--- a/backend.js
++++ b/backend.js
+@@ -1,3 +1,4 @@
++import { bundledSuggestionsReady } from './prompt-suggestions.js';
+ import { spawnSync } from 'node:child_process';
+ import { readFile } from 'node:fs/promises';
+ import { createRequire } from 'node:module';
+@@ -22,4 +23,5 @@ function tuiPackageRoot() {
+ async function hasPromptSuggestionSupport(root) {
++    if (bundledSuggestionsReady()) return true;
+     try {
+         const [policy, controls, composer] = await Promise.all([
+             readFile(new URL('lib/types/adapter/channel/ui-policy.js', root), 'utf8'),
+diff --git a/patches/pi-suggestions-preload.js b/patches/pi-suggestions-preload.js
+new file mode 100644
+index 0000000..5d601a0
+--- /dev/null
++++ b/patches/pi-suggestions-preload.js
+@@ -0,0 +1,71 @@
++import { registerHooks } from 'node:module';
++import { realpathSync } from 'node:fs';
++import { pathToFileURL } from 'node:url';
++import { noteSuggestionHook } from '../prompt-suggestions.js';
++
++const runtime = new URL('../prompt-suggestions.js', import.meta.url).href;
++const edits = {
++    policy: [
++        ['  "attachedContexts"\n];', '  "promptSuggestion",\n  "attachedContexts"\n];'],
++    ],
++    feed: [
++        ['facts?.observe(batch, session, current);', 'facts?.observe(batch, session, current, meta);'],
++    ],
++    plugin: [
++        ['function createSessionControls(deps) {', `import { createSuggestions, bundledSuggestionsReady, visibleSuggestion as piVisible, acceptSuggestion as piAccept } from "${runtime}";
++function createSessionControls(deps) {
++  const piSuggestions = createSuggestions(deps.state);`],
++        ['const observe = (batch, session, current) => {', `const observe = (batch, session, current, meta) => {
++    if (bundledSuggestionsReady()) piSuggestions.observe(batch, session, current, meta);`],
++        ['const reset = () => {\n    backendCommands = [];', `const reset = () => {
++    piSuggestions.reset();
++    backendCommands = [];`],
++        ['    seed,\n    observe,\n    reset,', '    clearPiSuggestion: piSuggestions.reset,\n    seed,\n    observe,\n    reset,'],
++        ['  const feed = createBindingFeed(ctx, {', `  owner.own(controls.clearPiSuggestion);
++  const feed = createBindingFeed(ctx, {`],
++        ['  use_input_default((input, key, event) => {\n    if (selectionActive) return;\n    if (editorBusyRef.current) return;', `  const [acceptedPiSuggestion, acceptPiSuggestion] = React24.useState();
++  const visiblePiSuggestion = piVisible(channel, acceptedPiSuggestion, value,
++    draftImagesRef.current.size > 0 || expanded || helpOpen || selectionActive ||
++    suspended || fileOverlayOpen || overlayOpen || (vimEnabled && !vimInsert));
++  use_input_default((input, key, event) => {
++    if (selectionActive) return;
++    if (editorBusyRef.current) return;`],
++        ['    if (key.tab && channel.working && value2.trim() !== "") {', `    if (piAccept(channel, visiblePiSuggestion, value2, key, event, acceptPiSuggestion, setInput)) return;
++    if (key.tab && channel.working && value2.trim() !== "") {`],
++        ['    floatersOpen && /* @__PURE__ */ jsxs22(OverlayAbove,', `    visiblePiSuggestion && jsx27(ThemedBox_default, { paddingLeft: 2, children:
++      jsx27(ThemedText, { dimColor: true, wrap: "truncate-end", children:
++        (getLang() === "zh" ? "Tab 接受" : "Tab to accept") + " · " + visiblePiSuggestion.text }) }),
++    floatersOpen && /* @__PURE__ */ jsxs22(OverlayAbove,`],
++    ],
++};
++
++export function patchSuggestions(part, source) {
++    for (const [anchor, replacement] of edits[part]) {
++        if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) return;
++        source = source.replace(anchor, () => replacement);
++    }
++    return source;
++}
++
++// NODE_OPTIONS is inherited by Pi and its tools. Only hook the standalone host.
++const entry = process.argv[1] ?? '';
++if (entry.endsWith('/@deepseek-harness-tui/dsh-tui/lib/bundle/dsh-adapter/host-entry.js')) {
++    const bundle = new URL('../', pathToFileURL(realpathSync(entry))).href;
++    registerHooks({
++        load(url, context, nextLoad) {
++            const loaded = nextLoad(url, context);
++            if (!url.startsWith(bundle) || loaded.format !== 'module') return loaded;
++            const path = url.slice(bundle.length);
++            const source = loaded.source?.toString() ?? '';
++            let part;
++            if (path === 'dsh-adapter/plugin.js') part = 'plugin';
++            else if (path.startsWith('chunks/') && source.includes('// src/adapter/channel/ui-policy.ts')) part = 'policy';
++            else if (path.startsWith('chunks/') && source.includes('// src/dsh-adapter/channel/core/binding-feed.ts')) part = 'feed';
++            else return loaded;
++            const patched = patchSuggestions(part, source);
++            if (!patched) return loaded;
++            noteSuggestionHook(part);
++            return { ...loaded, source: patched };
++        },
++    });
++}
+diff --git a/prompt-suggestions.js b/prompt-suggestions.js
+new file mode 100644
+index 0000000..ee730d8
+--- /dev/null
++++ b/prompt-suggestions.js
+@@ -0,0 +1,72 @@
++// Only enable queries once the host has loaded all three integration points.
++const loaded = new Set();
++export function noteSuggestionHook(part) {
++    loaded.add(part);
++}
++export function bundledSuggestionsReady() {
++    return ['policy', 'feed', 'plugin'].every(part => loaded.has(part));
++}
++
++export function createSuggestions(state) {
++    let answeredTurn;
++    let request;
++    let sequence = 0;
++
++    function reset() {
++        answeredTurn = undefined;
++        request?.abort();
++        request = undefined;
++        state().promptSuggestion = undefined;
++    }
++
++    async function predict(session, current) {
++        const controller = request = new AbortController();
++        try {
++            const text = await session.capabilities.promptSuggestion.suggest(controller.signal);
++            if (text && !controller.signal.aborted && current()) {
++                state().promptSuggestion = { id: ++sequence, text };
++                state().emit();
++            }
++        } catch {
++            // An optional side query must never interrupt the main conversation.
++        } finally {
++            if (request === controller) request = undefined;
++        }
++    }
++
++    function observe(batch, session, current, meta) {
++        if (meta?.replay || !session.capabilities.promptSuggestion) return;
++        for (const event of batch) {
++            if (event.type === 'turn.start' || event.type === 'session.reset'
++                || event.type === 'compaction.start'
++                || (event.type === 'session.status' && event.status === 'disposed')) {
++                reset();
++            } else if (event.type === 'assistant.message'
++                && event.blocks.some(block => block.type === 'text' && block.text.trim())) {
++                answeredTurn = event.turn;
++            } else if (event.type === 'turn.end') {
++                const answered = answeredTurn === event.turn;
++                answeredTurn = undefined;
++                if (answered && event.reason.kind === 'completed') void predict(session, current);
++            }
++        }
++    }
++    return { observe, reset };
++}
++
++export function visibleSuggestion(channel, accepted, value, blocked) {
++    const suggestion = channel.promptSuggestion;
++    if (!suggestion || suggestion.id === accepted || value !== '' || blocked ||
++        channel.attachedContexts?.length || channel.pending.length || channel.status !== 'idle' ||
++        channel.working) return;
++    return suggestion;
++}
++
++export function acceptSuggestion(channel, visible, value, key, event, markAccepted, setInput) {
++    if (!visible || !key.tab || key.shift || key.ctrl || key.meta || key.super ||
++        visibleSuggestion(channel, undefined, value, false)?.id !== visible.id) return false;
++    event.stopImmediatePropagation();
++    markAccepted(visible.id);
++    setInput(visible.text, visible.text.length, 'step');
++    return true;
++}
