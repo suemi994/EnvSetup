@@ -2,6 +2,9 @@
 
 shim_path=$(readlink -f -- "$0") || exit 1
 root=${DSH_TUI_STANDALONE_DIR:-$HOME/.local/share/dsh-tui-standalone}
+if [[ ${1:-} == version || ${1:-} == --version ]]; then
+    exec node "${shim_path%/*}/dsh-tui-manager.mjs" version
+fi
 if [[ ${1:-} == update ]]; then
     shift
     exec /bin/bash "${shim_path%/*}/dsh-tui-update" "$@"

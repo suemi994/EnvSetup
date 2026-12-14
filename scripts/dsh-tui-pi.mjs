@@ -1,8 +1,8 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// Standalone Cordis has no profile loader. Register the pinned Pi plugin before
+// Standalone Cordis has no profile loader. Register the Pi plugin before
 // the host resolves --backend or builds the /kernel menu. NODE_OPTIONS also
 // reaches Pi and its child processes, so only run in the TUI host entry.
 const entry = process.argv[1] ?? '';
@@ -21,5 +21,14 @@ if (entry.endsWith(suffix)) {
             throw new Error('Invalid dsh-tui Pi backend');
         }
         registry.registerBackend({ manifest: plugin.manifest, load: async () => plugin });
+    }
+    // The updater stops at the non-TTY guard, after the host loads its UI.
+    if (process.env.DSH_TUI_CHECK_INTEGRATION === '1') {
+        const { bundledSuggestionsReady } = await import(pathToFileURL(join(pluginRoot, 'prompt-suggestions.js')));
+        process.once('exit', () => {
+            if (registry.isRegisteredBackend('pi') && bundledSuggestionsReady()) {
+                writeFileSync(join(process.env.HOME, 'pi-ready'), 'ok');
+            }
+        });
     }
 }
