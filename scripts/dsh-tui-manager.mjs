@@ -47,8 +47,14 @@ function showVersion(dir) {
 }
 
 function latestPi() {
-    const release = JSON.parse(run('curl', ['-fsSL', '--max-time', '20', '--retry', '1',
-        `https://api.github.com/repos/${upstream}/releases/latest`]));
+    const endpoint = `repos/${upstream}/releases/latest`;
+    const gh = spawnSync('gh', ['api', '--hostname', 'github.com', endpoint], {
+        encoding: 'utf8', timeout: 20000, env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+    });
+    const response = gh.status === 0 ? gh.stdout : run('curl', [
+        '-fsSL', '--max-time', '20', '--retry', '1', `https://api.github.com/${endpoint}`,
+    ]);
+    const release = JSON.parse(response);
     if (release.draft || release.prerelease || !/^v?\d+\.\d+\.\d+$/.test(release.tag_name)) {
         throw new Error('Expected a stable Pi release tag from GitHub');
     }
