@@ -41,9 +41,47 @@ const skillCommandEdits = [
     ['str(row.name)?.toLowerCase() === name', 'str(row.commandName)?.toLowerCase() === name'],
 ];
 
+// Injected into the Codex bundle. Keep this helper independent of preload scope.
+async function resumeModel(thread, preferred) {
+    const model = thread?.model;
+    // Older dst resumes wrote the global preference into the index before
+    // submitting a turn. The last CLI turn still has the exact model ID.
+    // A resume also changes the recorded source from cli to vscode.
+    if (!thread?.path || (model && model !== preferred)) return model;
+    const { open } = await import('node:fs/promises');
+    const file = await open(thread.path, 'r');
+    try {
+        const { size } = await file.stat();
+        const tail = Buffer.alloc(Math.min(size, 1024 * 1024));
+        const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
+        const lines = tail.toString('utf8', 0, bytesRead).split('\n');
+        for (let i = lines.length - 1; i >= 0; i--) {
+            if (!lines[i].startsWith('{') || !lines[i].includes('"turn_context"')) continue;
+            const event = JSON.parse(lines[i]);
+            if (event.type === 'turn_context') return event.payload?.model || model;
+        }
+    } finally {
+        await file.close();
+    }
+    return model;
+}
+
 // Standalone releases execute the hashed bundle. lib/types is only used by older hosts.
 const bundleRoot = '/@deepseek-harness-tui/dsh-tui/lib/bundle/';
 const bundledCodex = [
+    ['detach = hub.attach(deps.target.sessionId, holding);',
+        `if (!deps.channels?.active()) {
+        delete startOverrides.model;
+        try {
+          const { thread } = await hub.call(CLIENT.threadRead, { threadId: deps.target.sessionId, includeTurns: false }, { timeoutMs: 5000 });
+          if (thread?.model) startOverrides.model = thread.model;
+          const recorded = await (${resumeModel.toString()})(thread, prefs.model);
+          if (typeof recorded === "string" && recorded) startOverrides.model = recorded;
+        } catch {
+          debug("codex: could not recover resume model, using server metadata");
+        }
+      }
+      detach = hub.attach(deps.target.sessionId, holding);`],
     ['case NOTIFY.hookCompleted: {\n        const run = rec(params.run);',
         `case NOTIFY.hookCompleted: {
         const run = rec(params.run);
