@@ -41,11 +41,96 @@ const skillCommandEdits = [
     ['str(row.name)?.toLowerCase() === name', 'str(row.commandName)?.toLowerCase() === name'],
 ];
 
+// Standalone releases execute the hashed bundle. lib/types is only used by older hosts.
+const bundleRoot = '/@deepseek-harness-tui/dsh-tui/lib/bundle/';
+const bundledCodex = [
+    ['case NOTIFY.hookCompleted: {\n        const run = rec(params.run);',
+        `case NOTIFY.hookCompleted: {
+        const run = rec(params.run);
+        if (method === NOTIFY.hookStarted || !["failed", "blocked"].includes(run?.status)) return out;`],
+    // Codex workspace discovery needs an explicit HTTPS proxy on some networks.
+    // Respect existing protocol-specific settings and the user's NO_PROXY list.
+    ['env: buildCodexEnv(env, launch.env),', `env: (() => {
+      const serverEnv = buildCodexEnv(env, launch.env);
+      const proxy = serverEnv.all_proxy ?? serverEnv.ALL_PROXY;
+      if (launch.provider === void 0 && serverEnv.HTTPS_PROXY == null && serverEnv.https_proxy == null && /^https?:/i.test(proxy)) {
+        serverEnv.HTTPS_PROXY = proxy;
+      }
+      return serverEnv;
+    })(),`],
+    ['case "hookPrompt": {\n      if (phase !== "started") return out;',
+        'case "hookPrompt": {\n      if (phase !== "started" || process.env.DSH_TUI_SHOW_HOOK_PROMPTS !== "1") return out;'],
+    ['if (drift !== void 0) emit([{ type: "notice", level: "warning", key: "codex-drift", text: codexText("codex-version-drift", { version: drift, validated: VALIDATED_CODEX_VERSIONS.join(", ") }) }]);', ''],
+];
+const bundledDaemon = [
+    ['const credential = launch.provider === void 0 ? host.oauthCredential?.(CODEX_OAUTH_PROVIDER) : void 0;',
+        `const useNativeDaemon = env.DSH_TUI_CODEX_DAEMON === "1" && launch.provider === void 0;
+  const credential = !useNativeDaemon && launch.provider === void 0 ? host.oauthCredential?.(CODEX_OAUTH_PROVIDER) : void 0;`],
+    ['args: ["app-server", ...launch.args]', 'args: useNativeDaemon ? ["app-server", "proxy"] : ["app-server", ...launch.args]'],
+    ['if (launch.provider === void 0) {', 'if (!useNativeDaemon && launch.provider === void 0) {'],
+    ['const rejoinNativeDaemon = target.kind !== "resume"', 'const rejoinNativeDaemon = useNativeDaemon || target.kind !== "resume"'],
+    // Only retry the initial handshake, never a submitted turn.
+    ['await hub.ready;\n    let locationKnown = true;',
+        `try {
+      await hub.ready;
+    } catch (error) {
+      if (!useNativeDaemon) throw error;
+      release();
+      host.debug("codex: daemon unavailable, using a private app-server");
+      return prepareCodexRuntime(target, host, { ...options, env: { ...env, DSH_TUI_CODEX_DAEMON: "0" } });
+    }
+    let locationKnown = true;`],
+];
+const bundleEdits = [
+    ['dsh-adapter/host-entry.js', [['function noteHostUnavailable(kernel, error) {',
+        `function noteHostUnavailable(kernel, error) {
+  if (kernel !== "dsh" && error?.message === NO_DSH_ON_PATH) return;`]]],
+    ['dsh-adapter/plugin.js', [['chrome !== "minimal" && driftLine != null &&',
+        'chrome !== "minimal" && driftLine != null && !driftLine.versions.every(version => version === "missing") &&']]],
+    [/^chunks\/codex-[\w-]+\.js$/, bundledCodex],
+];
+if (process.env.DSH_TUI_CODEX_DAEMON === '1') {
+    bundleEdits.push([/^chunks\/codex-[\w-]+\.js$/, bundledDaemon]);
+}
+
+function patchBundle(name, loaded, onMismatch = message => process.emitWarning(message)) {
+    for (const [pattern, edits] of bundleEdits) {
+        if (typeof pattern === 'string' ? pattern !== name : !pattern.test(name)) continue;
+        let source = loaded.source.toString();
+        for (const [anchor, replacement] of edits) {
+            if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) {
+                const message = `dsh-tui: incompatible standalone integration in ${name} (${anchor.slice(0, 30)})`;
+                onMismatch(message);
+                return loaded;
+            }
+            source = source.replace(anchor, () => replacement);
+        }
+        loaded = { ...loaded, source };
+    }
+    return loaded;
+}
+
+// Non-interactive startup stops before Codex is loaded. Check its lazy bundle too.
+if (process.env.DSH_TUI_CHECK_INTEGRATION === '1' && process.argv[1]?.endsWith(`${bundleRoot}dsh-adapter/host-entry.js`)) {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { dirname, join } = await import('node:path');
+    const root = dirname(dirname(process.argv[1]));
+    const codex = readdirSync(join(root, 'chunks')).filter(name => /^codex-[\w-]+\.js$/.test(name));
+    if (codex.length !== 1) throw new Error('Cannot identify the dsh-tui Codex bundle');
+    for (const name of ['dsh-adapter/host-entry.js', 'dsh-adapter/plugin.js', `chunks/${codex[0]}`]) {
+        patchBundle(name, { source: readFileSync(join(root, name), 'utf8') }, message => { throw new Error(message); });
+    }
+}
+
 nodeModule.registerHooks?.({
     load(url, context, nextLoad) {
         const loaded = nextLoad(url, context);
-        if (!url.startsWith('file:') || loaded.format !== 'module' ||
-            (!url.endsWith(commandsPath) && !url.endsWith(translatorPath) && !url.endsWith(sessionPath))) {
+        if (!url.startsWith('file:') || loaded.format !== 'module') {
+            return loaded;
+        }
+        const bundle = url.lastIndexOf(bundleRoot);
+        if (bundle >= 0) return patchBundle(url.slice(bundle + bundleRoot.length), loaded);
+        if (!url.endsWith(commandsPath) && !url.endsWith(translatorPath) && !url.endsWith(sessionPath)) {
             return loaded;
         }
 

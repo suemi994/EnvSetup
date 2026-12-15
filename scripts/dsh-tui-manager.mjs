@@ -110,7 +110,9 @@ function verify(dir, stage) {
         const result = spawnSync(join(modules(dir), '.bin/dsh-tui'), ['--backend', backend], {
             cwd: home, timeout: 20000, encoding: 'utf8',
             env: { HOME: home, PATH: bin, DSH_HOME: dir, DSH_TUI_CHECK_INTEGRATION: '1',
-                NODE_OPTIONS: `--import="${join(import.meta.dirname, 'dsh-tui-pi.mjs')}"` },
+                DSH_TUI_CODEX_DAEMON: '1',
+                NODE_OPTIONS: ['dsh-tui-pi.mjs', 'dsh-tui-quiet-hooks.mjs']
+                    .map(file => `--import="${join(import.meta.dirname, file)}"`).join(' ') },
         });
         const log = result.stdout + result.stderr;
         if (result.error || !log.includes('requires an interactive terminal')) {

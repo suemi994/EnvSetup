@@ -33,4 +33,6 @@ preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
 if [[ -r $preload_path ]]; then
     export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""
 fi
+# Share the local Codex daemon by default. Set this to 0 for a private backend.
+export DSH_TUI_CODEX_DAEMON="${DSH_TUI_CODEX_DAEMON:-1}"
 DSH_TUI_FORCE_EXTENDED_KEYS="${DSH_TUI_FORCE_EXTENDED_KEYS:-1}" exec "$launcher" "$@"
