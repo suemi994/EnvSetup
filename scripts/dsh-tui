@@ -29,6 +29,50 @@ else
     fi
 fi
 
+# Only consume interactive options. Leave subcommands and literal prompts intact.
+unset DSH_TUI_EPHEMERAL
+case "${1:-}" in
+    help|--help|-h)
+        printf '  --ephemeral            临时会话，不保存后端会话历史 (codex / pi)\n'
+        ;;
+    run|-p|cli|dsh|migrate|doctor|safe) ;;
+    *)
+        args=()
+        backend=${DSH_TUI_BACKEND:-}
+        resume=false
+        while (($#)); do
+            case $1 in
+                --) args+=("$@"); break ;;
+                --ephemeral) export DSH_TUI_EPHEMERAL=1; shift; continue ;;
+                --resume|--resume=*|-c|--continue) resume=true ;;
+                --backend=*) backend=${1#*=} ;;
+                --backend|--patch|--profile|--from-default-profile)
+                    if (($# > 1)); then
+                        if [[ $1 == --backend ]]; then backend=$2; fi
+                        args+=("$1")
+                        shift
+                    fi ;;
+            esac
+            args+=("$1")
+            shift
+        done
+        set -- "${args[@]}"
+        if [[ ${DSH_TUI_EPHEMERAL:-} == 1 ]]; then
+            if [[ $resume == true || -n ${DSH_TUI_RESUME_SESSION:-} ]]; then
+                echo 'dst: --ephemeral 不能与 --resume、--continue 或 -c 一起使用' >&2
+                exit 2
+            fi
+            if [[ $backend != codex && $backend != pi ]]; then
+                echo 'dst: --ephemeral 仅支持 codex 和 pi' >&2
+                exit 2
+            fi
+            if [[ ! $launcher -ef $root/profiles/dsh-tui/node_modules/.bin/dsh-tui || ! -r ${shim_path%/*}/dsh-tui-quiet-hooks.mjs ]]; then
+                echo 'dst: --ephemeral 需要独立版 dsh-tui 和启动钩子' >&2
+                exit 2
+            fi
+        fi ;;
+esac
+
 preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
 if [[ -r $preload_path ]]; then
     export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""

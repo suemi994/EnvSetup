@@ -10,6 +10,23 @@ const suffix = '/@deepseek-harness-tui/dsh-tui/lib/bundle/dsh-adapter/host-entry
 if (entry.endsWith(suffix)) {
     const modules = entry.slice(0, -suffix.length);
     const pluginRoot = join(modules, '@suemi/dsh-pi-backend');
+    let requireEphemeralPi = process.env.DSH_TUI_EPHEMERAL === '1';
+    if (requireEphemeralPi) {
+        // Keep the assigned UUID for RPC identity checks, but never open a session file.
+        const { registerHooks } = await import('node:module');
+        const sessionURL = pathToFileURL(join(pluginRoot, 'session.js')).href;
+        registerHooks({
+            load(url, context, nextLoad) {
+                const loaded = nextLoad(url, context);
+                if (url !== sessionURL) return loaded;
+                const source = loaded.source.toString();
+                const anchor = "else args.push('--session-id', this.piSessionId);";
+                if (source.split(anchor).length !== 2) throw new Error('dst: incompatible Pi --ephemeral integration');
+                requireEphemeralPi = false;
+                return { ...loaded, source: source.replace(anchor, "else args.push('--no-session', '--session-id', this.piSessionId);") };
+            },
+        });
+    }
     await import(pathToFileURL(join(pluginRoot, 'patches/pi-suggestions-preload.js')));
     const chunks = join(dirname(entry), '../chunks');
     const registries = readdirSync(chunks).filter(name => /^backend-registry-[\w-]+\.js$/.test(name));
@@ -22,6 +39,7 @@ if (entry.endsWith(suffix)) {
         }
         registry.registerBackend({ manifest: plugin.manifest, load: async () => plugin });
     }
+    if (requireEphemeralPi) throw new Error('dst: cannot activate Pi --ephemeral');
     // The updater stops at the non-TTY guard, after the host loads its UI.
     if (process.env.DSH_TUI_CHECK_INTEGRATION === '1') {
         const { bundledSuggestionsReady } = await import(pathToFileURL(join(pluginRoot, 'prompt-suggestions.js')));

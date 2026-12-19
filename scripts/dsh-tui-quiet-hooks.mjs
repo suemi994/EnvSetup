@@ -131,6 +131,31 @@ if (process.env.DSH_TUI_CODEX_DAEMON === '1') {
     bundleEdits.push([/^chunks\/codex-[\w-]+\.js$/, bundledDaemon]);
 }
 
+// Fail closed on incompatible bundles. Never silently start a persistent session.
+const ephemeral = process.env.DSH_TUI_EPHEMERAL === '1' &&
+    process.argv[1]?.endsWith(bundleRoot + 'dsh-adapter/host-entry.js');
+if (ephemeral) {
+    bundleEdits.unshift(['dsh-adapter/plugin.js', [
+        // Keep in-memory input recall, but skip the shared on-disk prompt history.
+        ['void appendHistory(text, channel.cwd);', ''],
+        ['void appendHistory(text);', ''],
+        ['const backendPinned = configuredBackend',
+            'if (!["codex", "pi"].includes(backendChoice)) throw new Error("dst: --ephemeral requires codex or pi");\n  const backendPinned = configuredBackend'],
+        ['const prefs = launch.sessionPrefs(host);',
+            'const prefs = { ...launch.sessionPrefs(host), setLastSession() {}, touch() {} };'],
+        ['const resumeId = requested === void 0',
+            'if (requested) throw new Error("dst: cannot resume in --ephemeral mode");\n  const resumeId = requested === void 0'],
+        ['open: (target) => backend.open(target,',
+            'open: (target) => target.kind !== "create" ? Promise.reject(new Error("dst: cannot resume in --ephemeral mode")) : backend.open(target,'],
+        ['persisted: (_sessionId, rows) => rows.some((row) => row.kind === "user"),', 'persisted: () => false,'],
+    ]], [/^chunks\/codex-[\w-]+\.js$/, [
+        // Covers initial creation, clearing context, forks and rewinds on either transport.
+        ['return connection.call(method, params, options);',
+            'if (method === "thread/start" || method === "thread/fork") params = { ...params, ephemeral: true };\n      return connection.call(method, params, options);'],
+        ['deps.prefs.write({ lastSession: threadId });\n    deps.prefs.touch(threadId);', ''],
+    ]]);
+}
+
 function patchBundle(name, loaded, onMismatch = message => process.emitWarning(message)) {
     for (const [pattern, edits] of bundleEdits) {
         if (typeof pattern === 'string' ? pattern !== name : !pattern.test(name)) continue;
@@ -138,6 +163,7 @@ function patchBundle(name, loaded, onMismatch = message => process.emitWarning(m
         for (const [anchor, replacement] of edits) {
             if (!source.includes(anchor) || source.indexOf(anchor) !== source.lastIndexOf(anchor)) {
                 const message = `dsh-tui: incompatible standalone integration in ${name} (${anchor.slice(0, 30)})`;
+                if (ephemeral) throw new Error(message);
                 onMismatch(message);
                 return loaded;
             }
