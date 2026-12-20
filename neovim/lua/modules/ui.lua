@@ -374,8 +374,8 @@ return {
         main = 'multi-agents',
         cmd = {
             'OpenAgent', 'OpenFloat', 'OpenVertical', 'OpenHorizontal',
-            'ListAgent', 'SelectAgent', 'ToggleAgent', 'ReshapeAgent', 'CloseAgent',
-            'ExplainCode'
+            'ListAgent', 'SelectAgent', 'ToggleAgent', 'ReshapeAgent',
+            'CloseAgent', 'ExplainCode'
         },
         keys = {
             {
@@ -385,8 +385,7 @@ return {
                 noremap = true,
                 desc = 'Toggle the selected agent terminal',
                 mode = {'n', 't'}
-            },
-            {
+            }, {
                 '<leader>ae',
                 '<cmd>ExplainCode<cr>',
                 silent = true,
@@ -395,7 +394,7 @@ return {
             }
         },
         opts = {
-            command = 'pi',
+            command = 'proxychains4 -q agy',
             keymaps = {toggle = {normal = false, terminal = false}},
             env = {
                 --  ALL_PROXY = 'http://192.168.100.1:7890',

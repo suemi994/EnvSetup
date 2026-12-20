@@ -39,6 +39,10 @@ opt.completeopt = menuone
 opt.foldnestmax = 5
 opt.foldlevel = 5
 
+vim.diagnostic.config({
+    underline = false,
+})
+
 vim.cmd('hi VertSplit ctermbg=NONE guibg=NONE')
 vim.cmd('call ssh_clipboard#Enable()')
 
