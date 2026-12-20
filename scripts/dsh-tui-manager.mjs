@@ -198,19 +198,25 @@ function planUpdate(args, old) {
     if (mode === '--tui' || (mode === 'all' && requested !== 'latest' && old)) return { version };
 
     const forceUpstream = upstreamFlag || process.env.DSH_PI_BACKEND_SOURCE === 'upstream';
-    if (forceUpstream && ref) {
+    const localRef = ref || process.env.DSH_PI_BACKEND_REF;
+    if (forceUpstream && localRef) {
         throw new Error('Cannot combine --upstream/DSH_PI_BACKEND_SOURCE=upstream with a local ref');
     }
-    if (!forceUpstream) {
-        const local = localPi(ref);
+    // Follow the latest GitHub release by default. A local repo is opt-in via a
+    // REF, DSH_PI_BACKEND_REF, DSH_PI_BACKEND_REPO, or DSH_PI_BACKEND_SOURCE=local.
+    const localRequested = localRef !== undefined
+        || process.env.DSH_PI_BACKEND_SOURCE === 'local'
+        || process.env.DSH_PI_BACKEND_REPO !== undefined;
+    if (!forceUpstream && localRequested) {
+        const local = localPi(localRef);
         if (local) {
             // Never silently overwrite a local Pi repo install when upstream publishes a newer tag.
-            const upstreamTag = ref ? undefined : tryLatestPi();
+            const upstreamTag = localRef ? undefined : tryLatestPi();
             if (upstreamTag && newer(upstreamTag.replace(/^v/, ''), local.version)) {
                 console.error(
                     `dsh-tui: warning: upstream Pi ${upstreamTag} is newer than local ${local.version} (${local.commit.slice(0, 7)}); `
                     + `keeping local build to avoid losing local changes. Merge upstream into ${local.repo} `
-                    + 'or run "dst update --plugins --upstream" to switch to upstream.',
+                    + 'or run "dst update --plugins" to switch to upstream.',
                 );
             }
             const alreadyActive = old?.source && !old.source.tag && old.source.commit === local.commit;
@@ -224,16 +230,11 @@ function planUpdate(args, old) {
 
     const tag = latestPi();
     const upstreamVersion = tag.replace(/^v/, '');
-    if (!forceUpstream && old?.source && !old.source.tag) {
-        if (newer(upstreamVersion, old.pi)) {
-            console.error(
-                `dsh-tui: warning: upstream Pi ${tag} is newer than active local ${old.pi} (${old.source.commit.slice(0, 7)}); `
-                + 'refusing to overwrite local Pi build without --upstream or DSH_PI_BACKEND_SOURCE=upstream.',
-            );
+    const activeUpstream = old?.source?.tag !== undefined;
+    if (!old || !activeUpstream || newer(upstreamVersion, old.pi) || old.source.tag !== tag) {
+        if (old?.source && !old.source.tag) {
+            console.log(`Switching Pi backend from local ${old.pi} to GitHub ${tag}`);
         }
-        return { version, changePi: false };
-    }
-    if (!old || newer(upstreamVersion, old.pi) || (forceUpstream && old.source?.tag !== tag)) {
         return { version, tag, changePi: true };
     }
     console.log(`Pi GitHub ${tag}, keeping ${old.pi}`);
@@ -285,8 +286,22 @@ function update(args, current) {
             if (candidate === join(stage, 'runtime')) {
                 release = join(root, 'releases', `${version}-pi-${next.source?.commit || stage.slice(-6)}`);
                 mkdirSync(join(root, 'releases'), { recursive: true });
-                if (release !== current) rmSync(release, { recursive: true, force: true });
-                renameSync(candidate, release);
+                if (release === current) {
+                    // Switching source (local -> GitHub) for the same commit keeps
+                    // the same release name; swap atomically with a backup.
+                    const backup = join(stage, 'previous');
+                    renameSync(current, backup);
+                    try {
+                        renameSync(candidate, release);
+                    } catch (error) {
+                        renameSync(backup, release);
+                        throw error;
+                    }
+                    rmSync(backup, { recursive: true, force: true });
+                } else {
+                    rmSync(release, { recursive: true, force: true });
+                    renameSync(candidate, release);
+                }
             }
             mkdirSync(join(root, 'profiles'), { recursive: true });
             symlinkSync(join(release, 'profiles/dsh-tui'), join(stage, 'active'));
