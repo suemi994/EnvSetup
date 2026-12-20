@@ -435,7 +435,7 @@ setup_fish() {
 
     cat > "$SH_CONF" << 'EOF'
 if status is-interactive
-    if test -z "$TMUX"; and test "$HERDR_ENV" != "1"; and test -z "$HC_TERMINAL_ID"
+    if isatty stdin; and test -z "$TMUX"; and test "$HERDR_ENV" != "1"; and test -z "$HC_TERMINAL_ID"; and test -z "$ANTIGRAVITY_RESOLVING_ENVIRONMENT"
         tmux attach-session -t main; or tmux new-session -s main
     end
     string match -q "$HOME" "$PWD"; or string match -q "$HOME/*" "$PWD"; or cd "$HOME"
