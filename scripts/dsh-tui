@@ -11,10 +11,13 @@ if [[ ${1:-} == update ]]; then
 fi
 
 launcher=$root/profiles/dsh-tui/node_modules/.bin/dsh-tui
+pi_preload=$root/profiles/dsh-tui/node_modules/@suemi/dsh-pi-backend/patches/standalone-preload.js
 if [[ -x $launcher ]]; then
     export DSH_HOME="$root"
     export DSH_TUI_BACKEND="${DSH_TUI_BACKEND:-codex}"
-    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"${shim_path%/*}/dsh-tui-pi.mjs\""
+    if [[ -r $pi_preload ]]; then
+        export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$pi_preload\""
+    fi
 else
     # Keep existing global installations usable until the first standalone update.
     launcher=
@@ -66,7 +69,7 @@ case "${1:-}" in
                 echo 'dst: --ephemeral 仅支持 codex 和 pi' >&2
                 exit 2
             fi
-            if [[ ! $launcher -ef $root/profiles/dsh-tui/node_modules/.bin/dsh-tui || ! -r ${shim_path%/*}/dsh-tui-quiet-hooks.mjs ]]; then
+            if [[ ! $launcher -ef $root/profiles/dsh-tui/node_modules/.bin/dsh-tui || ! -r ${shim_path%/*}/dsh-tui-quiet-hooks.mjs || ( $backend == pi && ! -r $pi_preload ) ]]; then
                 echo 'dst: --ephemeral 需要独立版 dsh-tui 和启动钩子' >&2
                 exit 2
             fi
@@ -77,6 +80,12 @@ preload_path=${shim_path%/*}/dsh-tui-quiet-hooks.mjs
 if [[ -r $preload_path ]]; then
     export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=\"$preload_path\""
 fi
+# Herdr launches may lack proxy variables needed for Codex workspace discovery.
+export ALL_PROXY="${ALL_PROXY-${all_proxy-http://192.168.100.1:7890}}"
+export HTTPS_PROXY="${HTTPS_PROXY-${https_proxy-$ALL_PROXY}}"
+export NO_PROXY="${NO_PROXY-${no_proxy-localhost,127.0.0.1,127.0.0.0/8,::1,192.168.100.0/24}}"
+export no_proxy="${no_proxy-$NO_PROXY}"
+
 # Share the local Codex daemon by default. Set this to 0 for a private backend.
 export DSH_TUI_CODEX_DAEMON="${DSH_TUI_CODEX_DAEMON:-1}"
 DSH_TUI_FORCE_EXTENDED_KEYS="${DSH_TUI_FORCE_EXTENDED_KEYS:-1}" exec "$launcher" "$@"
