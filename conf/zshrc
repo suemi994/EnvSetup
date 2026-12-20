@@ -113,4 +113,4 @@ alias gbranch='git branch'
 source <(fzf --zsh)
 
 # 如果不在 tmux 里，就 attach 已有会话；没有则新建
-[ -z "$TMUX" ] && exec tmux new-session -A -s main
+[ -t 0 ] && [ -z "$TMUX" ] && [ -z "$ANTIGRAVITY_RESOLVING_ENVIRONMENT" ] && exec tmux new-session -A -s main
